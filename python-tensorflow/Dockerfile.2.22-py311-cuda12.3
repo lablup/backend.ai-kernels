@@ -1,0 +1,465 @@
+FROM tensorflow/tensorflow:2.22.0-gpu
+
+ARG CODE_SERVER_VERSION=4.146.0 \
+    GIT_LFS_VERSION=3.8.1
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    MPLBACKEND=Svg \
+    PIP_IGNORE_INSTALLED=0 \
+    PIP_BREAK_SYSTEM_PACKAGES=1 \
+    PYTHONUNBUFFERED=1 \
+    LANG=C.UTF-8
+
+RUN apt-key adv --refresh-keys --keyserver keyserver.ubuntu.com
+RUN apt-get update
+RUN apt-get install -y --no-install-recommends \
+	automake \
+	bison \
+	build-essential \
+	bzip2 \
+	ca-certificates \
+	cabextract \
+	cmake \
+	chrpath \
+	devscripts \
+	dh-make \
+	dirmngr \
+	dkms \
+	ethtool \
+	fakeroot \
+	ffmpeg \
+	flex \
+	fonts-nanum \
+	fonts-nanum-coding \
+	fonts-nanum-extra \
+	g++ \
+	gcc \
+	gdal-bin \
+	gfortran \
+	gir1.2-gtk-3.0 \
+	git \
+	gnupg \
+	graphviz \
+	htop \
+	iputils-ping \
+	libasound2-dev \
+	libatlas-base-dev \
+	libavcodec-dev \
+	libavformat-dev \
+	libboost-dev \
+	libboost-filesystem-dev \
+	libboost-system-dev \
+	libcairo2-dev \
+	libcurl4-openssl-dev \
+	libdc1394-dev \
+	libeigen3-dev \
+	libfaac-dev \
+	libfftw3-dev \
+	libflatbuffers-dev \
+	libfreetype-dev \
+	libfuse2 \
+	libgdal-dev \
+	libgeos++-dev \
+	libgeos-dev \
+	libgflags-dev \
+	libgirepository1.0-dev \
+	libglib2.0-0 \
+	libgoogle-glog-dev \
+	libgphoto2-dev \
+	libgstreamer-plugins-base1.0-dev \
+	libgstreamer1.0-dev \
+	libgtk-3-dev \
+	libhdf5-dev \
+	libjemalloc-dev \
+	libjpeg-dev \
+	liblapack-dev \
+	libmnl0 \
+	libmp3lame-dev \
+	libncurses-dev \
+	libnl-3-200 \
+	libnl-3-dev \
+	libnl-route-3-200 \
+	libnl-route-3-dev \
+	libnlopt-dev \
+	libnuma-dev \
+	libopenblas-dev \
+	libopencore-amrnb-dev \
+	libopencore-amrwb-dev \
+	libopenmpi-dev \
+	libpci3 \
+	libpng-dev \
+	libportmidi-dev \
+	libproj-dev \
+	libprotobuf-dev \
+	libsdl2-dev \
+	libsdl-image1.2-dev \
+	libsdl-mixer1.2-dev \
+	libsdl-ttf2.0-dev \
+	libsm6 \
+	libsmpeg-dev \
+	libssl-dev \
+	libswscale-dev \
+	libswresample-dev \
+	libtbb-dev \
+	libtheora-dev \
+	libtiff-dev \
+	libv4l-dev \
+	libvorbis-dev \
+	libx264-dev \
+	libxext6 \
+	libxine2-dev \
+	libxml2-dev \
+	libxrender-dev \
+	libxrender1 \
+	libxslt1-dev \
+	libxvidcore-dev \
+	libyaml-dev \
+	libzmq3-dev \
+	lintian \
+	lsof \
+	make \
+	mercurial \
+	media-types \
+	mailcap \
+	ncurses-term \
+	net-tools \
+	ninja-build  \
+	openjdk-11-jdk \
+	openmpi-bin \
+	openssh-client \
+	openssh-server \
+	pbzip2 \
+	pciutils \
+	pdsh \
+	pkg-config \
+	proj-bin \
+	protobuf-compiler \
+	pv \
+	python-is-python3 \
+	python3-dev \
+	python3-xkit \
+	python3-gdal \
+	screen-resolution-extra \
+	sudo \
+	subversion \
+	swig \
+	tk \
+	unzip \
+	v4l-utils \
+	vim \
+	x264 \
+	xvfb \
+	xz-utils \
+	yasm \
+	zip \
+	tcl \
+	udev
+
+# No cuda-keyring RUN here. The tensorflow/tensorflow:2.22.0-gpu base image
+# already ships cuda-keyring 1.1-1 -- the very version the removed RUN installed --
+# along with /etc/apt/sources.list.d/cuda-ubuntu2204-x86_64.list and
+# /usr/share/keyrings/cuda-archive-keyring.gpg, so re-installing it was a no-op.
+# Nothing in this file installs from the CUDA apt repository any more either: the
+# last consumer was the libnccl2/libnccl-dev pin that Horovod needed (both gone).
+# If a future edit does need a CUDA apt package, the repo is still configured by
+# the base image -- just `apt-get update` first.
+
+# No system libcudnn symlink here. The base image ships system cuDNN 8.9.6, but
+# TF 2.22 is built against cuDNN 9 and loads the pip-provided nvidia-cudnn-cu12
+# (cuDNN 9) pulled in by `tensorflow[and-cuda]==2.22.0` below. Symlinking
+# /usr/local/cuda/lib64/libcudnn.so to the cuDNN 8 lib (as the TF 2.20 recipe did)
+# would expose the wrong cuDNN major version to TF 2.22 via the ldconfig cache.
+# No system NCCL is installed here either. The apt libnccl2/libnccl-dev pin that
+# used to sit at this spot existed only so Horovod could be built with
+# HOROVOD_NCCL_LINK=SHARED; Horovod is gone (see below), so the pin is gone too.
+# TF's NCCL is the pip nvidia-nccl-cu12 that `tensorflow[and-cuda]==2.22.0`
+# installs, and it is registered with ldconfig near the end of this file.
+
+# Install Node.js (LTS) + yarn
+# 26.x is the current LTS line (Lithium). Node 20 went EOL in April 2026, so it
+# no longer gets security fixes; the only consumer of node here is the
+# `jupyter lab build` step at the end of this file.
+RUN cd /tmp && \
+    curl -fsSL https://deb.nodesource.com/setup_26.x | bash - && \
+    apt-get update && apt-get install -y nodejs && \
+    npm install -g corepack && \
+    corepack enable && \
+    corepack prepare yarn@stable --activate
+
+
+WORKDIR /tmp
+RUN dpkgArch="$(dpkg --print-architecture)"; \
+    case "${dpkgArch##*-}" in \
+        amd64) openblasTarget='CORE2'; crossCompile='0'; EXTRA_FLAGS="DYNAMIC_ARCH=1"; ;; \
+        arm64) openblasTarget='ARMV8'; crossCompile='1'; EXTRA_FLAGS=""; ;; \
+        *) echo >&2 "Unsupported: $dpkgArch"; exit 1 ;; \
+    esac; \
+    git clone -q --branch=v0.3.30 https://github.com/OpenMathLib/OpenBLAS.git && \
+    cd OpenBLAS && \
+    make TARGET=${openblasTarget} CROSS=${crossCompile} ${EXTRA_FLAGS} NO_AFFINITY=1 NUM_THREADS=48 FC=gfortran && \
+    make install
+
+# install git-lfs
+WORKDIR /tmp
+RUN cd /tmp && \
+    dpkgArch="$(dpkg --print-architecture)"; \
+    case "${dpkgArch##*-}" in \
+        amd64) tarArch='amd64'; dirArch='x64';; \
+        arm64) tarArch='arm64'; dirArch='aarch64';; \
+        *) echo >&2 "error: current architecture ($dpkgArch) does not have a corresponding binary release"; exit 1 ;; \
+    esac; \
+    \
+    curl -sLO "https://github.com/git-lfs/git-lfs/releases/download/v${GIT_LFS_VERSION}/git-lfs-linux-${tarArch}-v${GIT_LFS_VERSION}.tar.gz" && \
+    tar -zxf "git-lfs-linux-${tarArch}-v${GIT_LFS_VERSION}.tar.gz" && \
+    cd /tmp/git-lfs-${GIT_LFS_VERSION} && \
+    bash install.sh
+
+RUN dpkgArch="$(dpkg --print-architecture)"; \
+    case "${dpkgArch##*-}" in \
+        amd64) tarArch='amd64'; dirArch='x64';; \
+        arm64) tarArch='arm64'; dirArch='aarch64';; \
+        *) echo >&2 "error: current architecture ($dpkgArch) does not have a corresponding binary release"; exit 1 ;; \
+    esac; \
+     curl -fL https://github.com/cdr/code-server/releases/download/v${CODE_SERVER_VERSION}/code-server-${CODE_SERVER_VERSION}-linux-${tarArch}.tar.gz \
+      | tar -C /usr/local/lib -xz && \
+    mv /usr/local/lib/code-server-${CODE_SERVER_VERSION}-linux-${tarArch} /usr/local/lib/code-server-${CODE_SERVER_VERSION} && \
+    ln -s /usr/local/lib/code-server-${CODE_SERVER_VERSION}/bin/code-server /usr/local/bin/code-server
+
+RUN python3 -m pip install --no-cache-dir --upgrade \
+        -q git+https://github.com/google-research/tensorflow_constrained_optimization
+        
+# neural-structured-learning removed: it imports tf.estimator, removed in TF 2.16+
+# (ImportError: cannot import name 'estimator' from 'tensorflow'). Unmaintained.
+RUN python3 -m pip install --no-cache-dir \
+        requests_oauthlib==2.0.0 \
+        pydot==4.0.1 \
+        proto-plus==1.27.0
+
+# tf-agents==0.19.0 (its final release) is intentionally omitted: it pins
+# tensorflow-probability~=0.23.0, which conflicts with tensorflow-probability
+# 0.25.0 wanted here and makes pip resolution impossible. tf-agents is
+# unmaintained and also drags in old typing-extensions==4.5.0 / gym / pygame.
+# No tf-agents release is compatible with tensorflow-probability 0.25.x on TF 2.22.
+# tensorflow-addons removed: TFA is EOL (May 2024) and its last release (0.23.0)
+# supports only TF <2.16; on TF 2.22 + Keras 3 it fails to import
+# (ModuleNotFoundError: No module named 'keras.src.engine').
+RUN python3 -m pip install --no-cache-dir \
+        tensorflow-datasets==4.9.9 \
+        tensorflow-datasets-ko==0.2.3 \
+        tensorflow_probability==0.25.0 \
+        tensorflow-model-optimization==0.8.1
+
+RUN python3 -m pip install --no-cache-dir \
+        google_cloud_spanner==3.61.0 \
+        googleapis-common-protos==1.72.0 \
+        google_cloud_videointelligence==2.17.0 \
+        google_cloud_vision==3.11.0 \
+        google_cloud_pubsub==2.34.0 \
+        google_cloud_dlp==3.33.0 \
+        google_cloud_datastore==2.23.0 \
+        google_cloud_bigtable==2.35.0 \
+        google-api-core[grpc,grpcgcp]==2.29.0 \
+        google_api_core==2.29.0
+
+# Pin TF to the image version and tf-keras to its matching 2.22 release:
+# tensorflow-hub==0.16.1 needs tf-keras, and tf-keras==2.22.0 matches TF 2.22
+# and holds the version (so a later unpinned install can't drift TF).
+# mesh-tensorflow removed: imports tf.compat.v1.estimator, removed in TF 2.16+
+# (ImportError: cannot import name 'estimator' from 'tensorflow.compat.v1').
+RUN python3 -m pip install --no-cache-dir \
+        tensorflow==2.22.0 \
+        tensorflow-hub==0.16.1 \
+        tf-keras==2.22.0
+# tensorflow-data-validation is intentionally omitted: its newest release
+# (1.16.1) requires tensorflow<2.17 and drags in a TF-2.16-era stack (tf-keras
+# 2.16.0, tfx-bsl/tensorflow-metadata 1.16.1, tensorflow-serving-api 2.16.1,
+# protobuf<6) that conflicts with this TF 2.22 image and leaves it inconsistent.
+# No TF-2.22-compatible TFDV exists. Use a TF 2.16 image if TFDV is required.
+
+# tensorflow-gan removed: uses tf.estimator, removed in TF 2.16+
+# (AttributeError: module 'tensorflow' has no attribute 'estimator').
+RUN python3 -m pip install --no-cache-dir \
+        tensorflow-io==0.37.1 \
+        tensorflow-plot==0.3.2
+
+# keras must be >=3.12.0: tensorflow 2.22.0 depends on keras>=3.12.0. 3.15.1 is
+# the Keras 3 release that ships in the tensorflow:2.22.0-gpu base image, so
+# pinning it holds the base's own version instead of drifting to keras 3.16.
+RUN   python3 -m pip install --no-cache-dir \
+        tensorflow[and-cuda]==2.22.0 \
+        keras==3.15.1 \
+        Keras-Applications==1.0.8 \
+        Keras-Preprocessing==1.1.2 \
+        tensorboard-plugin-wit \
+        tensorboard==2.22.0 numpy scipy
+# tensorboard is pinned and explicit on purpose: TF 2.22 dropped TensorBoard from
+# its default dependencies ("The TensorBoard dependency is no longer included by
+# default"), so pip no longer installs it with tensorflow and the base image
+# ships without it. Without this line tf.summary.* and the
+# tensorboard:http:6006 service port below both fail with ImportError.
+
+# PyTorch + xformers: install from the CUDA 12.8 wheel index, NOT the PyPI
+# default (which now ships CUDA-13 builds, torch==2.x+cu130). TF 2.22 uses a
+# CUDA 12 runtime; loading a cu13 torch/xformers into a process that already
+# imported TF segfaults (clashing CUDA majors). cu128 keeps everything on
+# CUDA 12 *and* is the first PyTorch line with Blackwell/sm_120 kernels (e.g.
+# RTX 50-series), while staying backward-compatible with older GPUs.
+# --index-url (not --extra-index-url) is required so pip can't prefer the
+# higher-versioned cu130 torch from PyPI.
+RUN python3 -m pip install --no-cache-dir \
+        --index-url https://download.pytorch.org/whl/cu128 \
+        torch xformers
+# transformers/accelerate/gradio from PyPI; torch is already satisfied above,
+# so this won't pull the cu130 build.
+RUN python3 -m pip install --no-cache-dir \
+        transformers \
+        accelerate \
+        gradio
+
+# Horovod is deliberately NOT installed any more.
+#
+# The upstream project was archived in September 2026 ("Due to inactivity, this
+# project was archived") and its last release, 0.28.1, dates from June 2023 --
+# three and a half years before TF 2.22. It was being built here from an
+# unpinned `git clone --depth 1` of that archived master, and it only compiled
+# against modern TF after three source patches (XLA include path, dropping
+# xla_mpi_ops.cc from CMakeLists, and reimplementing the removed
+# stream_executor::gpu::AsGpuStreamValue). It also carried two CRITICAL CVEs
+# with no fix available and none ever coming: CVE-2024-10190 (command
+# injection) and CVE-2026-31234 (insecure deserialization).
+#
+# Nothing in the Backend.AI integration needs it: runner-scripts/setup_multinode.py
+# emits a TF_CONFIG cluster spec (chief/worker), which is TensorFlow's own
+# distribution path. tf.distribute.MultiWorkerMirroredStrategy covers the same
+# data-parallel training and is verified working in this image.
+#
+# Consequence worth knowing: horovod was the ONLY consumer of the apt
+# libnccl2/libnccl-dev pin that used to be installed above, and the only thing
+# that loaded it. Both are now gone; see the ldconfig step near the end of this
+# file for what replaced them.
+
+RUN python3 -m pip install --no-cache-dir \
+            mpi4py==4.1.1 \
+            nni==3.0 \
+            mlflow==3.18.0 \
+            scikit-nni==0.2.1 \
+            importlib-metadata==4.13.0 \
+            blinker==1.4 \
+            pytz==2025.2 \
+            packaging==25.0
+
+# mlflow was bumped 3.8.1 -> 3.18.0 because 3.8.1 is simply broken against the
+# SQLAlchemy 2.1.x in this image: mlflow's default tracking URI is already
+# sqlite:///mlflow.db (that is not new in 3.18), and on 3.8.1 any use of it dies
+# with "ImportError: cannot import name 'FallbackAsyncAdaptedQueuePool' from
+# sqlalchemy.pool". That takes down `mlflow.start_run()` and the whole
+# mlflow-ui:preopen:5000 service port advertised in the labels below
+# ("ERROR mlflow.cli: Error initializing backend store"). 3.18.0 also clears the
+# 5 fixable CRITICALs that 3.8.1 carried.
+#
+# The one behaviour 3.18 takes away: from 3.9.0 on, an *explicit* filesystem
+# tracking URI (./mlruns, file://...) raises MlflowException ("in maintenance
+# mode"). Plenty of user notebooks set that, so opt back in rather than break
+# them. Both the file and sqlite backends are verified working with this set.
+ENV MLFLOW_ALLOW_FILE_STORE=true
+
+# XLA picks /usr/local/cuda/bin/ptxas by default, which is CUDA 12.3 here (it
+# comes from the tensorflow:2.22.0-gpu base image). That ptxas only knows up to
+# sm_90a, so on Blackwell and newer GPUs PTX compilation falls back to the
+# driver and then fails outright:
+#   "Falling back to the CUDA driver for PTX compilation; ptxas does not
+#    support CC 12.0" -> "No candidates could be compiled"
+# TF 2.22's runtime CUDA is the pip nvidia-*-cu12 wheels (12.8/12.9) pulled in
+# by tensorflow[and-cuda], not the system 12.3 toolkit, so point XLA at that
+# same toolchain. Verified: without this, keras model.fit fails on an RTX 5060;
+# with it, Conv2D/cuBLAS/jit_compile=True all pass. The system 12.3 toolkit is
+# left in place regardless: it comes from the base image and nothing here builds
+# against it any more now that Horovod is gone.
+ENV XLA_FLAGS="--xla_gpu_cuda_data_dir=/usr/local/lib/python3.11/dist-packages/nvidia/cuda_nvcc"
+
+# Install ipython kernelspec
+RUN python3 -m pip install ipykernel && \
+    python3 -m ipykernel install --display-name "TensorFlow 2.22.0 on Python 3.11 & CUDA 12.3" && \
+    cat /usr/local/share/jupyter/kernels/python3/kernel.json
+
+# Copy Backend.Ai multi-node support
+COPY ./service-defs /etc/backend.ai/service-defs
+COPY ./runner-scripts/bootstrap.sh runner-scripts/setup_multinode.py /opt/container/
+
+# Backend.AI specifics
+LABEL ai.backend.kernelspec="1" \
+      ai.backend.envs.corecount="OPENBLAS_NUM_THREADS,OMP_NUM_THREADS,NPROC" \
+      ai.backend.features="batch query uid-match user-input" \
+      ai.backend.base-distro="ubuntu22.04" \
+      ai.backend.resource.min.cpu="1" \
+      ai.backend.resource.min.mem="1g" \
+      ai.backend.resource.min.cuda.device=0 \
+      ai.backend.resource.min.cuda.shares=0 \
+      ai.backend.runtime-type="python" \
+      ai.backend.runtime-path="/usr/bin/python3" \
+      ai.backend.service-ports="ipython:pty:3000,jupyter:http:8081,jupyterlab:http:8090,vscode:http:8180,tensorboard:http:6006,mlflow-ui:preopen:5000,nniboard:preopen:8080"
+
+
+# Install Jupyterlab extensions
+RUN python3 -m pip install --no-cache-dir \
+    jupyter_nbextensions_configurator>=0.6.4 \
+	jupyter_core \
+	jupyter-contrib-core>=0.4.2 \
+	jupyter-highlight-selected-word>=0.2.0 \
+	jupyter-server>=2.17.0 \
+    jupyter_lsp>=2.3.0 \
+	jupyter-dash \
+	jupyter-js-widgets-nbextension \
+	jupyter-latex-envs \
+	jupyter-packaging \
+	jupyterlab==4.4.10 \
+	jupyterlab-code-formatter>=3.0.2 \
+	jupyterlab-hdf \
+	jupyterlab-launcher \
+	jupyterlab-widgets==3.0.16 \
+    notebook \
+	jupyter-server-mathjax \
+	jupyter-server-proxy>=4.4.0 \
+	jupyter-telemetry==0.1.0 \
+	jupyter>=1.1.1 \
+	jupyter-client==8.6.3 \
+	jupyter_bokeh==2.0.4 \
+	markupsafe>=3.0.2 \
+	jsonschema[format,format-nongpl]>=4.23.0
+
+RUN python3 -m pip install jupyter_lsp markupsafe==3.0.2 jupyterlab_widgets && \
+    jupyter labextension install --no-build @jupyter-widgets/jupyterlab-manager && \
+	jupyter labextension install --no-build @jupyter-widgets/controls && \
+    jupyter labextension install --no-build @jupyterlab/toc-extension && \
+    jupyter labextension install --no-build @krassowski/jupyterlab-lsp && \
+    jupyter labextension install @jupyterlab/toc-extension && \
+    jupyter lab build --dev-build=False --minimize=False
+
+# Make the pip NCCL resolvable by plain SONAME. The only NCCL in this image is
+# the nvidia-nccl-cu12 that `tensorflow[and-cuda]` installs, and it lives in a
+# wheel directory that ldconfig does not scan. TF itself finds it through the
+# RUNPATH baked into libtensorflow_framework.so.2, but anything resolving plain
+# `libnccl.so.2` -- user code, another wheel -- would get "cannot open shared
+# object file" (measured). No apt libnccl2 shadows it any more, so one entry in
+# ld.so.conf.d is all it takes. Keeping it to one NCCL also matters on current
+# GPUs: the apt 2.20.3 that used to be here ships cubins for sm_50..sm_90 only,
+# while this pip copy also covers sm_100 and sm_120 (Blackwell).
+# The trailing `ldconfig -p` grep is a build-time assertion: if the wheel path
+# ever moves, the build fails here instead of shipping a broken image.
+RUN echo /usr/local/lib/python3.11/dist-packages/nvidia/nccl/lib \
+      > /etc/ld.so.conf.d/000-pip-nccl.conf && \
+    ldconfig && \
+    ldconfig -p | grep 'libnccl\.so\.2'
+
+RUN apt-get autoclean && \
+    sed -i 's/source \/usr\/local\/nvm\/nvm.sh//' /etc/bash.bashrc && \
+    ln -sf /usr/share/terminfo/x/xterm-color /usr/share/terminfo/x/xterm-256color && \
+    rm -f /tmp/*.whl /tmp/requirem* && \
+    rm -rf /var/lib/apt/lists/* && \
+    rm -rf /root/.cache && \
+    rm -rf /tmp/*
+
+# change permission
+RUN chown root:root /usr/lib
+
+WORKDIR /home/work
