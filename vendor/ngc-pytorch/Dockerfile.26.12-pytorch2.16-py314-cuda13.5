@@ -32,6 +32,9 @@ RUN dpkgArch="$(dpkg --print-architecture)"; \
 # (header-only now, in libboost-dev) or fonts-nanum-coding.
 # python3-yaml is kept, unlike in 26.09: the base has no pip copy of PyYAML, and
 # removing the apt one would also remove the LLVM 21 toolchain.
+# openssh-server generates SSH host keys on install.  Remove them in the same layer,
+# or every container would share private keys that anyone can pull with the image.
+# To run sshd by hand, create new ones first with `ssh-keygen -A`.
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
     automake \
@@ -166,6 +169,7 @@ RUN apt-get update && \
     zip \
     tcl \
     udev && \
+    rm -f /etc/ssh/ssh_host_* && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
 
